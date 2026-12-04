@@ -1,4 +1,12 @@
-﻿using System;
+﻿// SPDX-License-Identifier: GPL-2.0-only
+
+/*
+ * DPN-FX3060V updater.
+ * Entry point. Load the embedded libraries (SSH.NET) from the executable
+ * and open the main window.
+ */
+
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;

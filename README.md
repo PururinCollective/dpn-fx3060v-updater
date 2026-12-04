@@ -157,6 +157,8 @@ time.
 
 ## License
 
-GPL-2.0-only (SPDX identifiers in the source files).
+GPL-2.0-only ([LICENSE](LICENSE)); each source file carries the SPDX
+identifier. The executable embeds SSH.NET (MIT): see
+[THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES). Ship both files with the binaries.
 
 Anime4000/Pururin Collective

@@ -1,4 +1,12 @@
-﻿using System;
+﻿// SPDX-License-Identifier: GPL-2.0-only
+
+/*
+ * DPN-FX3060V updater.
+ * Main window: router address, login, firmware image and logs. Run the
+ * flasher on a worker thread and report its progress.
+ */
+
+using System;
 using System.Drawing;
 using System.IO;
 using System.Media;

@@ -1,4 +1,11 @@
-﻿using System.Reflection;
+﻿// SPDX-License-Identifier: GPL-2.0-only
+
+/*
+ * DPN-FX3060V updater.
+ * Assembly information.
+ */
+
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 

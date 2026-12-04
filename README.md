@@ -113,20 +113,28 @@ firmware ...`.
 ## SSH enable
 
 Secure Shell (SSH) is off on the stock firmware by default. When SSH does not
-answer on the Port, the tool turns it on through the stock web GUI, with the
-same user name and password:
+answer on the Port, the tool turns it on through the stock web GUI. The web
+GUI login uses the Username and Password first:
 
-1. Read the Remote Access page (`/rmtacc.asp` or `/admin/rmtacc.asp`, HTTP,
+1. Log in to the web GUI: read `/admin/login.asp`, then post
+   `/boaform/admin/formLogin` with `username`, `save=Login`, `submit-url` and
+   `encodePassword` (the password in base64, as the stock login page sends
+   it), with the `postSecurityFlag` checksum. boa authenticates the client IP
+   address after a good login. A client IP address that is already logged in
+   is accepted as logged in.
+2. Read the Remote Access page (`/rmtacc.asp` or `/admin/rmtacc.asp`, HTTP,
    then HTTPS). The checkbox field names are taken from the page the router
    serves, not hardcoded.
-2. Post the Remote Access form (`formSAC`) with the *Secure Shell(SSH)* LAN
+3. Post the Remote Access form (`formSAC`) with the *Secure Shell(SSH)* LAN
    boxes ticked for IPv4 and IPv6, as *Apply Changes* does (with the
    `postSecurityFlag` checksum of the stock web GUI). The other settings on
    the page keep their current values. SSH on the WAN is not opened.
-3. Wait for the service and retry the SSH login (up to 5 attempts).
+4. Wait for the service and retry the SSH login (up to 5 attempts).
 
 When the web GUI rejects the user name or password, the tool asks for the
-password and tries again.
+web GUI password and tries again. The web GUI account can differ from the SSH
+account. After three bad web GUI logins the stock firmware locks the login for
+about one minute; the tool then stops.
 
 To enable SSH by hand: stock web GUI *Advance -> Remote Access -> Secure
 Shell(SSH)*, tick the LAN box for IPv4 and IPv6, *Apply Changes*.
@@ -141,6 +149,7 @@ for IPv4 and IPv6, *Apply Changes*.
 |---|---|
 | could not read the router's MAC address from the ARP table | Open `http://<router>/` once, or enter the password. |
 | the "tmadmin" login failed: the stock password has been changed | Enter the password when the tool asks. |
+| the web GUI login is locked after three bad attempts | Wait one minute, then click *FLASH!* again with the correct web GUI password. |
 | could not enable SSH through the web GUI | Enable SSH by hand (section "SSH enable"), then click *FLASH!* again. |
 | SSH still does not answer ... after the web GUI enabled it | Check the Port, wait for the router, try again. |
 | SSH is answering ... but the handshake failed | The SSH library does not accept the legacy algorithms of the stock dropbear (ssh-rsa host key). Use a build with SSH.NET 2020.0.2. |

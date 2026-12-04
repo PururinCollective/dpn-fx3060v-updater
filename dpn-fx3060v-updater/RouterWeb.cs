@@ -5,10 +5,11 @@
  * Enable SSH through the stock web GUI (boa) when SSH does not answer.
  * Port of tools/ssh-flash.py.
  *
- * The web GUI uses the same user name and password as SSH. This posts the
- * Remote Access form (boa formSAC) with the SSH LAN boxes ticked, for IPv4
- * and IPv6, then the caller retries the SSH login. The form is read live, so
- * the checkbox field names are taken from the page the router serves, not
+ * This logs in to the web GUI (formLogin), posts the Remote Access form
+ * (boa formSAC) with the SSH LAN boxes ticked, for IPv4 and IPv6, then the
+ * caller retries the SSH login. The web GUI account can differ from the SSH
+ * account; the caller passes the web GUI credentials. The form is read live,
+ * so the checkbox field names are taken from the page the router serves, not
  * hardcoded.
  */
 
@@ -28,6 +29,10 @@ namespace dpn_fx3060v_updater
         static readonly string[] RmtaccPages = { "/rmtacc.asp", "/admin/rmtacc.asp" };
 
         const string UserAgent = "nijika-ssh-flash";
+
+        // The stock login page and the form it posts to.
+        const string LoginPage = "/admin/login.asp";
+        const string LoginForm = "/boaform/admin/formLogin";
 
         static readonly Encoding Latin1 = Encoding.GetEncoding(28591);
 
@@ -101,6 +106,29 @@ namespace dpn_fx3060v_updater
             csum = (csum & 0xffff) + (csum >> 16);
             csum &= 0xffff;
             return (int)(~csum & 0xffff);
+        }
+
+        /// <summary>
+        /// Build a boa POST body from (name, value) pairs with postSecurityFlag.
+        /// fields are the successful controls in order; the checksum is
+        /// computed over the body up to the postSecurityFlag field, as boa
+        /// recomputes it.
+        /// </summary>
+        public static string BoaFormBody(IEnumerable<KeyValuePair<string, string>> fields)
+        {
+            var prefix = string.Concat(fields.Select(kv => JsUrlEncode(kv.Key) + "=" + JsUrlEncode(kv.Value) + "&"));
+            return prefix + "postSecurityFlag=" + PostSecurityChecksum(prefix);
+        }
+
+        /// <summary>
+        /// The stock login page posts the password as encodePassword =
+        /// base64(password) and disables the plain password field, so only the
+        /// base64 value is sent; the server base64-decodes it. The encoding is
+        /// standard base64 with "=" padding.
+        /// </summary>
+        public static string WebEncodePassword(string password)
+        {
+            return Convert.ToBase64String(Encoding.UTF8.GetBytes(password ?? ""));
         }
 
         // --- HTML form collector ------------------------------------------------
@@ -283,21 +311,25 @@ namespace dpn_fx3060v_updater
                         break;
                 }
             }
-            var prefix = string.Concat(fields.Select(kv => JsUrlEncode(kv.Key) + "=" + JsUrlEncode(kv.Value) + "&"));
-            return prefix + "postSecurityFlag=" + PostSecurityChecksum(prefix);
+            return BoaFormBody(fields);
         }
 
         // --- HTTP ---------------------------------------------------------------
 
+        /// <summary>The status and body of a response; Status 0 on a transport error.</summary>
+        struct WebResult
+        {
+            public int Status;
+            public string Body;
+        }
+
         sealed class WebSession
         {
             readonly CookieContainer cookies = new CookieContainer();
-            readonly NetworkCredential cred;
             readonly int timeoutMs;
 
-            public WebSession(string user, string password, int timeoutMs)
+            public WebSession(int timeoutMs)
             {
-                cred = new NetworkCredential(user, password);
                 this.timeoutMs = timeoutMs;
             }
 
@@ -305,8 +337,6 @@ namespace dpn_fx3060v_updater
             {
                 var req = (HttpWebRequest)WebRequest.Create(url);
                 req.CookieContainer = cookies;
-                req.Credentials = cred;            // Basic or Digest, on challenge
-                req.PreAuthenticate = true;
                 req.UserAgent = UserAgent;
                 req.Timeout = timeoutMs;
                 req.ReadWriteTimeout = timeoutMs;
@@ -316,25 +346,59 @@ namespace dpn_fx3060v_updater
                 return req;
             }
 
-            public string Get(string url)
+            public WebResult Get(string url)
             {
-                var req = Create(url);
-                using (var resp = (HttpWebResponse)req.GetResponse())
-                    return ReadBody(resp);
+                try
+                {
+                    return Send(Create(url));
+                }
+                catch (Exception)
+                {
+                    return new WebResult { Status = 0, Body = null };
+                }
             }
 
-            public string Post(string url, string body, string referer)
+            public WebResult Post(string url, string body, string referer)
             {
-                var req = Create(url);
-                req.Method = "POST";
-                req.ContentType = "application/x-www-form-urlencoded";
-                req.Referer = referer;
-                var data = Latin1.GetBytes(body);
-                req.ContentLength = data.Length;
-                using (var s = req.GetRequestStream())
-                    s.Write(data, 0, data.Length);
-                using (var resp = (HttpWebResponse)req.GetResponse())
-                    return ReadBody(resp);
+                try
+                {
+                    var req = Create(url);
+                    req.Method = "POST";
+                    req.ContentType = "application/x-www-form-urlencoded";
+                    req.Referer = referer;
+                    var data = Latin1.GetBytes(body);
+                    req.ContentLength = data.Length;
+                    using (var s = req.GetRequestStream())
+                        s.Write(data, 0, data.Length);
+                    return Send(req);
+                }
+                catch (Exception e)
+                {
+                    return new WebResult { Status = 0, Body = e.Message };
+                }
+            }
+
+            /// <summary>Read the response; an HTTP error status is returned, not thrown.</summary>
+            static WebResult Send(HttpWebRequest req)
+            {
+                try
+                {
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                        return new WebResult { Status = (int)resp.StatusCode, Body = ReadBody(resp) };
+                }
+                catch (WebException e)
+                {
+                    var resp = e.Response as HttpWebResponse;
+                    if (resp == null)
+                        throw;
+                    using (resp)
+                    {
+                        string body;
+                        try { body = ReadBody(resp); }
+                        catch { body = ""; }
+                        return new WebResult { Status = (int)resp.StatusCode, Body = body };
+                    }
+                }
             }
 
             static string ReadBody(HttpWebResponse resp)
@@ -345,87 +409,111 @@ namespace dpn_fx3060v_updater
             }
         }
 
-        static int StatusOf(WebException e)
+        static bool LooksLikeLogin(string html)
         {
-            var r = e.Response as HttpWebResponse;
-            return r == null ? 0 : (int)r.StatusCode;
+            var low = html.ToLowerInvariant();
+            return low.Contains("formlogin") || low.Contains("name=\"cmlogin\"") || low.Contains("user name");
         }
 
         /// <summary>
-        /// Enable SSH on the stock web GUI Remote Access page. Returns "ok",
-        /// "auth" (the GUI rejected the credentials), "nopage" (no Remote Access
-        /// form found) or "error: detail".
+        /// Log in to the stock web GUI. Returns "ok", "already", "auth",
+        /// "locked" or "error: detail".
+        ///
+        /// boa authenticates by client IP, not a cookie: after a good formLogin
+        /// POST the client IP may reach the GUI pages. The login page posts the
+        /// password as encodePassword = base64(password) and omits the plain
+        /// password field. After three bad attempts boa locks logins for about
+        /// one minute.
+        /// </summary>
+        static string WebLogin(WebSession web, string baseUrl, string user, string password)
+        {
+            // Fetch the login page first (boa expects the referer / sets up state).
+            web.Get(baseUrl + LoginPage);
+            var fields = new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>("username", user),
+                new KeyValuePair<string, string>("save", "Login"),
+                new KeyValuePair<string, string>("submit-url", LoginPage),
+                new KeyValuePair<string, string>("encodePassword", WebEncodePassword(password)),
+            };
+            var r = web.Post(baseUrl + LoginForm, BoaFormBody(fields), baseUrl + LoginPage);
+            if (r.Status == 0)
+                return "error: login request failed: " + r.Body;
+            var low = (r.Body ?? "").ToLowerInvariant();
+            if (low.Contains("logined error three times") || low.Contains("relogin"))
+                return "locked";
+            // boa allows one session per account: if this client IP is already
+            // logged in, it refuses a second login but the IP can still reach
+            // the pages.
+            if (low.Contains("you have logined") || low.Contains("please logout"))
+                return "already";
+            if (low.Contains("bad password") || low.Contains("invalid user") || low.Contains("error:"))
+                return "auth";
+            return "ok";
+        }
+
+        /// <summary>
+        /// Enable SSH on the stock web GUI Remote Access page. Logs in with the
+        /// web GUI credentials (which may differ from SSH), opens the Remote
+        /// Access page, ticks the SSH LAN boxes for IPv4 and IPv6, and posts
+        /// the form. Returns "ok", "auth" (the GUI rejected the credentials),
+        /// "locked" (too many bad logins), "nopage" (no Remote Access form
+        /// found) or "error: detail".
         /// </summary>
         public static string EnableSsh(string host, string user, string password, bool wantWan,
                                        Action<string> info, int timeoutSec = 20)
         {
-            var bases = new[] { "http://" + host, "https://" + host };
-            var web = new WebSession(user, password, timeoutSec * 1000);
-
-            string pageUrl = null;
-            HtmlForm form = null;
-            foreach (var b in bases)
+            var last = "nopage";
+            foreach (var baseUrl in new[] { "http://" + host, "https://" + host })
             {
+                var web = new WebSession(timeoutSec * 1000);
+                var login = WebLogin(web, baseUrl, user, password);
+                if (login == "auth" || login == "locked")
+                    return login;
+                // "ok" (logged in) or "already" (this IP was already logged
+                // in): the client IP is authenticated either way. Anything
+                // else is an error.
+                if (login != "ok" && login != "already")
+                {
+                    last = login;
+                    continue;
+                }
+
+                string pageUrl = null;
+                HtmlForm form = null;
                 foreach (var pg in RmtaccPages)
                 {
-                    var url = b + pg;
-                    string data;
-                    try
-                    {
-                        data = web.Get(url);
-                    }
-                    catch (WebException e)
-                    {
-                        int code = StatusOf(e);
-                        if (code == 401 || code == 403)
-                            return "auth";
+                    var r = web.Get(baseUrl + pg);
+                    if (string.IsNullOrEmpty(r.Body) || LooksLikeLogin(r.Body))
                         continue;
-                    }
-                    catch
-                    {
-                        continue;
-                    }
-                    form = PickSacForm(CollectForms(data));
+                    form = PickSacForm(CollectForms(r.Body));
                     if (form != null)
                     {
-                        pageUrl = url;
+                        pageUrl = baseUrl + pg;
                         break;
                     }
                 }
-                if (form != null)
-                    break;
-            }
-            if (form == null)
-                return "nopage";
+                if (form == null)
+                {
+                    last = "nopage";
+                    continue;
+                }
 
-            var sshBoxes = form.Controls.Where(IsSshBox).Select(c => c.Name).ToList();
-            var enable = new HashSet<string>(sshBoxes.Where(n => n.StartsWith("l", StringComparison.OrdinalIgnoreCase)));
-            if (wantWan)
-                enable.UnionWith(sshBoxes.Where(n => n.StartsWith("w", StringComparison.OrdinalIgnoreCase)));
-            if (enable.Count == 0)
-                return "error: no SSH checkbox on " + pageUrl;
-            info("web GUI: ticking " + string.Join(", ", enable.OrderBy(n => n, StringComparer.Ordinal)) + " on " + pageUrl);
+                var sshBoxes = form.Controls.Where(IsSshBox).Select(c => c.Name).ToList();
+                var enable = new HashSet<string>(sshBoxes.Where(n => n.StartsWith("l", StringComparison.OrdinalIgnoreCase)));
+                if (wantWan)
+                    enable.UnionWith(sshBoxes.Where(n => n.StartsWith("w", StringComparison.OrdinalIgnoreCase)));
+                if (enable.Count == 0)
+                    return "error: no SSH checkbox on " + pageUrl;
+                info("web GUI: ticking " + string.Join(", ", enable.OrderBy(n => n, StringComparer.Ordinal)) + " on " + pageUrl);
 
-            var action = new Uri(new Uri(pageUrl), form.Action).ToString();
-            var body = BuildSacPost(form, enable);
-            try
-            {
-                web.Post(action, body, pageUrl);
+                var action = new Uri(new Uri(pageUrl), form.Action).ToString();
+                var post = web.Post(action, BuildSacPost(form, enable), pageUrl);
+                if (post.Status == 0)
+                    return "error: formSAC request failed";
+                return "ok";
             }
-            catch (WebException e)
-            {
-                int code = StatusOf(e);
-                if (code == 401 || code == 403)
-                    return "auth";
-                if (code != 0)
-                    return "error: HTTP " + code + " from " + action;
-                return "error: " + e.Message;
-            }
-            catch (Exception e)
-            {
-                return "error: " + e.Message;
-            }
-            return "ok";
+            return last;
         }
     }
 }

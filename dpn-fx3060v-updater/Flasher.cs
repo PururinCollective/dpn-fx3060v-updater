@@ -35,6 +35,8 @@ namespace dpn_fx3060v_updater
         public int? Bank { get; set; }          // null: the inactive bank
         public bool NoWebEnable { get; set; }   // do not enable SSH through the web GUI
         public bool SshWan { get; set; }        // web GUI: also open SSH on the WAN
+        public string WebUser { get; set; }     // web GUI login user; null: User
+        public string WebPassword { get; set; } // web GUI login password; null: the SSH password
 
         public FlashOptions()
         {
@@ -174,6 +176,12 @@ namespace dpn_fx3060v_updater
                 asked = false;
             }
 
+            // Web GUI credentials for the SSH-enable step. The web GUI account
+            // can differ from the SSH account, so they are tracked separately;
+            // they default to the SSH user and password.
+            string webUser = string.IsNullOrEmpty(opt.WebUser) ? opt.User : opt.WebUser;
+            string webPassword = opt.WebPassword ?? password;
+
             SshClient client = null;
             bool webEnabled = false;    // SSH was turned on through the web GUI
             int retriesLeft = 0;        // reconnect attempts left after enabling SSH
@@ -210,14 +218,17 @@ namespace dpn_fx3060v_updater
                         throw Die("could not reach SSH on " + opt.Host + ":" + opt.Port + " (" + e.Message + ")." + Environment.NewLine +
                                   "  Enable it on the stock GUI: Advance -> Remote Access -> Secure Shell(SSH)," + Environment.NewLine +
                                   "  tick the LAN box for IPv4 and IPv6, Apply Changes; then try again.");
-                    Info("SSH did not answer on " + opt.Host + ":" + opt.Port + "; enabling it through the stock web GUI.");
-                    var result = RouterWeb.EnableSsh(opt.Host, opt.User, password, opt.SshWan, Info);
+                    Info("SSH did not answer on " + opt.Host + ":" + opt.Port + "; enabling it through the stock web GUI as " + webUser + ".");
+                    var result = RouterWeb.EnableSsh(opt.Host, webUser, webPassword, opt.SshWan, Info);
+                    if (result == "locked")
+                        throw Die("the web GUI login is locked after three bad attempts." + Environment.NewLine +
+                                  "  Wait one minute, then try again with the correct web GUI password.");
                     if (result == "auth")
                     {
-                        if (!asked)
-                            Info("the web GUI rejected \"" + opt.User + "\": the stock password has been changed.");
-                        password = AskPassword();
-                        asked = true;
+                        Info("the web GUI rejected \"" + webUser + "\" (wrong password, or the web GUI account differs from SSH).");
+                        webPassword = ui.AskPassword("Web GUI password for " + webUser + "@" + opt.Host + ":");
+                        if (webPassword == null)
+                            throw new FlashException("aborted by the user", true);
                         continue;   // retry the web GUI with the new password
                     }
                     if (result != "ok")

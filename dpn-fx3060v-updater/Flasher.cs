@@ -101,6 +101,17 @@ namespace dpn_fx3060v_updater
             return pw;
         }
 
+        /// <summary>
+        /// Open and authenticate an SSH session to the stock dropbear.
+        ///
+        /// The stock dropbear offers only legacy algorithms (an ssh-rsa/SHA-1
+        /// host key, SHA-1 key exchange, CBC ciphers). SSH.NET 2020.0.2 keeps
+        /// them in its default sets (ssh-rsa, diffie-hellman-group14-sha1,
+        /// diffie-hellman-group1-sha1, diffie-hellman-group-exchange-sha1,
+        /// aes128-cbc, aes256-cbc, 3des-cbc, hmac-sha1), so no change to the
+        /// ConnectionInfo is needed. A later SSH.NET that drops them cannot
+        /// negotiate with the router: keep this version.
+        /// </summary>
         SshClient Connect(string password)
         {
             var pwAuth = new PasswordAuthenticationMethod(opt.User, password);
@@ -127,10 +138,17 @@ namespace dpn_fx3060v_updater
             }
         }
 
+        /// <summary>
+        /// Connection-level failures (SSH is off / unreachable): these trigger
+        /// the web GUI enable. A protocol or handshake failure
+        /// (SshConnectionException, other SshException) means SSH is answering
+        /// but could not be negotiated: the web GUI would not help, so it is
+        /// reported instead.
+        /// </summary>
         static bool IsConnectError(Exception e)
         {
-            return e is SocketException || e is SshConnectionException || e is SshOperationTimeoutException
-                || e is SshException || e is IOException || e is TimeoutException;
+            return e is SocketException || e is SshOperationTimeoutException
+                || e is IOException || e is TimeoutException;
         }
 
         public void Run()
@@ -210,6 +228,12 @@ namespace dpn_fx3060v_updater
                     retriesLeft = 4;
                     Info("SSH enabled through the web GUI; waiting for the service.");
                     Thread.Sleep(4000);
+                }
+                catch (SshException e)
+                {
+                    throw Die("SSH is answering on " + opt.Host + ":" + opt.Port + " but the handshake failed: " + e.Message + Environment.NewLine +
+                              "  The stock dropbear uses legacy algorithms (ssh-rsa, SHA-1 key exchange, CBC ciphers);" + Environment.NewLine +
+                              "  this is most likely an SSH library version mismatch.");
                 }
             }
 
@@ -294,9 +318,16 @@ namespace dpn_fx3060v_updater
             Info("image copied and verified on the router (md5 " + remoteMd5 + ")");
 
             // --- run the stock installer --------------------------------------------
+            // The stock fwu.sh checks each image against md5.txt, which it reads
+            // from its working directory with "grep ... md5.txt"; it extracts
+            // the large members (dtb, kimage, rootfs) itself from the image
+            // path. Extract fwu.sh and md5.txt into the working directory
+            // first. md5.txt is optional: an image that does not ship one (the
+            // NijikaWrt factory image) still runs.
             Info("running fwu.sh for bank " + bank);
             ui.FirmwareWriteStarting();
-            var fwu = shell.Run("cd /tmp && tar xf " + RemoteImage + " fwu.sh && sh fwu.sh " + bank + " " + RemoteImage, 600);
+            var fwu = shell.Run("cd /tmp && tar xf " + RemoteImage + " fwu.sh && { tar xf " + RemoteImage +
+                                " md5.txt 2>/dev/null || true; } && sh fwu.sh " + bank + " " + RemoteImage, 600);
             if (fwu.Output.Length > 0)
                 Info(fwu.Output);
             if (fwu.ExitCode != 0 || !fwu.Output.Contains("Successfully updated image " + bank))

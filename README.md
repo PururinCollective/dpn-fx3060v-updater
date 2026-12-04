@@ -94,8 +94,10 @@ The tool runs these steps and writes each to *Logs*:
    write the running bank.
 5. Serve the image from the PC over HTTP; the router fetches it with `curl`
    to `/tmp/img.tar`. The md5 on the router must match the md5 on the PC.
-6. Extract `fwu.sh` from the image and run `sh fwu.sh <bank> /tmp/img.tar`.
-   The installer checks the image (md5, volume sizes, running bank) and writes
+6. Extract `fwu.sh` and `md5.txt` from the image into `/tmp` and run
+   `sh fwu.sh <bank> /tmp/img.tar`. `fwu.sh` reads `md5.txt` from its
+   working directory; an image without `md5.txt` (the NijikaWrt factory
+   image) still runs. The installer checks the image (md5, volume sizes, running bank) and writes
    `dtb`, `kimage` and `rootfs` to the target bank. It must end with
    "Successfully updated image <bank>"; otherwise nothing is committed and the
    running firmware is untouched.
@@ -141,6 +143,7 @@ for IPv4 and IPv6, *Apply Changes*.
 | the "tmadmin" login failed: the stock password has been changed | Enter the password when the tool asks. |
 | could not enable SSH through the web GUI | Enable SSH by hand (section "SSH enable"), then click *FLASH!* again. |
 | SSH still does not answer ... after the web GUI enabled it | Check the Port, wait for the router, try again. |
+| SSH is answering ... but the handshake failed | The SSH library does not accept the legacy algorithms of the stock dropbear (ssh-rsa host key). Use a build with SSH.NET 2020.0.2. |
 | the router could not fetch the image | Allow inbound TCP from the router in the PC firewall; check that the router reaches the PC address in the log. |
 | md5 mismatch after copy | Try again; check the cable and the image file. |
 | the installer did not finish | Nothing was committed; read the `fwu.sh` output in *Logs*. |

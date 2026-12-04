@@ -1,3 +1,5 @@
+![GUI](gui.png)
+
 # dpn-fx3060v-updater
 
 RTL960x NIJIKA Firmware Updater: a desktop tool that installs a firmware image
